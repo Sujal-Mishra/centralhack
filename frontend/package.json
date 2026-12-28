@@ -1,0 +1,29 @@
+{
+  "name": "yantra-frontend",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "vite",
+    "check": "tsc --noEmit",
+    "build": "tsc --noEmit && vite build",
+    "animation": "tsc --noEmit && node animation/build.mjs"
+  },
+  "dependencies": {
+    "@fontsource-variable/figtree": "^6.0.0",
+    "@fontsource-variable/syne": "^6.0.0",
+    "@tanstack/react-query": "^5.108.9",
+    "pdfjs-dist": "^6.5.438",
+    "react": "^19.3.1",
+    "react-dom": "^19.3.1",
+    "react-router": "^8.5.5",
+    "three": "^0.188.0"
+  },
+  "devDependencies": {
+    "@types/react": "^19.3.4",
+    "@types/react-dom": "^19.3.0",
+    "@types/three": "^0.188.0",
+    "@vitejs/plugin-react": "^6.4.0",
+    "typescript": "^5.9.3",
+    "vite": "^8.4.6"
+  }
+}

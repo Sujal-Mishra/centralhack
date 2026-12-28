@@ -1,0 +1,18 @@
+# A throwaway database for the backend tests. Run tests/run.sh.
+name: yantra2027-tests
+services:
+  testdb:
+    image: postgres:17
+    environment: { POSTGRES_USER: yantra_owner, POSTGRES_DB: yantra, POSTGRES_PASSWORD: test }
+    command: [postgres, -c, fsync=off, -c, max_connections=200]
+    tmpfs: [/var/lib/postgresql/data]
+    healthcheck: { test: [CMD-SHELL, "pg_isready -h 127.0.0.1 -U yantra_owner -d yantra"], interval: 1s, timeout: 3s, retries: 60 }
+  testredis: { image: redis:7-alpine, command: [redis-server, --save, "", --appendonly, "no"] }
+  backend:
+    image: golang:1.26
+    working_dir: /src
+    volumes: ["../backend:/src:ro", "../database:/database:ro", "yantra2027-go:/go", "yantra2027-build:/root/.cache"]
+    environment: { TEST_DB: "1", MIGRATIONS: /database/migrations }
+    command: [sh, -c, "go vet ./... && go vet -tags testsignin ./... && go test -race -count=1 $${RUN} ./... && go test -tags testsignin -count=1 -run 'TestBuild' ./..."]
+    depends_on: { testdb: { condition: service_healthy }, testredis: { condition: service_started } }
+volumes: { yantra2027-go: { external: true }, yantra2027-build: {} }

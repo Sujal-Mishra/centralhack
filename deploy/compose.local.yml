@@ -1,0 +1,28 @@
+# On this computer only, with made-up test accounts:
+#   docker compose -f compose.yml -f compose.local.yml --profile database up -d --build
+# Then open http://localhost:3300
+services:
+  web:
+    build: { args: { MODE: localtest } }
+    environment: { SITE_ADDRESS: ":80" }
+    ports: !override ["127.0.0.1:3300:80"]
+  api:
+    build: { args: { TAGS: testsignin } }
+    image: yantra2027-server-local
+    environment: { SITE_URL: "http://localhost:3300" }
+    secrets: !override [database_url_api, supabase_ca, redis_url, google_client_id, google_client_secret, { source: smtp_test, target: smtp_url }]
+  migrate:
+    build: { args: { TAGS: testsignin } }
+    image: yantra2027-server-local
+  # Catches every email the test build sends, at http://localhost:3301. Nothing leaves this computer.
+  inbox:
+    image: axllent/mailpit
+    read_only: true
+    tmpfs: [/tmp]
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    environment: { MP_DATABASE: /tmp/mail.db }
+    ports: ["127.0.0.1:3301:8025"]
+    networks: [site, outside]
+secrets:
+  smtp_test: { file: smtp.test }

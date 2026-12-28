@@ -1,0 +1,8 @@
+# The real build on this computer, with Google sign-in and either database:
+#   docker compose -f compose.yml -f compose.desk.yml up -d --build
+services:
+  web:
+    environment: { SITE_ADDRESS: ":80" }
+    ports: !override ["127.0.0.1:3300:80"]
+  api:
+    environment: { SITE_URL: "http://localhost:3300" }

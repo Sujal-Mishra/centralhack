@@ -1,0 +1,5 @@
+# A separate throwaway copy of the platform for the recovery rehearsal. Used by tests/recover.sh.
+services:
+  web: { image: yantra2027-web, ports: !reset [] }
+  inbox: { ports: !reset [] }
+  backup: { entrypoint: [sleep], command: [infinity], healthcheck: { disable: true } }

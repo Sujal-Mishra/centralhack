@@ -1,0 +1,115 @@
+# The platform on one server. Only `web` can be reached from outside.
+#   docker compose up -d --build                      with Supabase
+#   docker compose --profile database up -d --build   with the database on this server
+name: yantra2027
+
+x-safe: &safe
+  restart: unless-stopped
+  read_only: true
+  cap_drop: [ALL]
+  security_opt: ["no-new-privileges:true"]
+  logging: { driver: json-file, options: { max-size: 10m, max-file: "5" } }
+
+services:
+  web:
+    <<: *safe
+    build: { context: .., dockerfile: frontend/Dockerfile }
+    environment: { SITE_ADDRESS: "${SITE_ADDRESS:?set it in deploy/.env}" }
+    cap_add: [NET_BIND_SERVICE]
+    ports: ["80:80", "443:443", "443:443/udp"]
+    volumes: [caddy:/data]
+    tmpfs: [/config, /tmp]
+    networks: [outside, site]
+    depends_on: { api: { condition: service_healthy } }
+
+  api:
+    <<: *safe
+    build: { context: .., dockerfile: backend/Dockerfile }
+    image: yantra2027-server
+    environment: { SITE_URL: "${SITE_URL:?set it in deploy/.env}" }
+    secrets: [database_url_api, supabase_ca, redis_url, google_client_id, google_client_secret, smtp_url]
+    networks: [site, data, outside]   # outside: to reach Google and Supabase. It has no open port.
+    deploy: { replicas: 2 }           # Caddy shares the work between them; raise this on a larger server
+    healthcheck: { test: [CMD, /server, healthy], interval: 10s, timeout: 5s, retries: 6, start_period: 5s }
+    depends_on:
+      migrate: { condition: service_completed_successfully }
+      redis: { condition: service_healthy }
+
+  migrate:
+    <<: *safe
+    restart: "no"
+    image: yantra2027-server
+    build: { context: .., dockerfile: backend/Dockerfile }
+    command: [migrate]
+    secrets: [database_url_owner, database_url_api, supabase_ca, default_admin_email]
+    networks: [data, outside]
+    depends_on: { db: { condition: service_healthy, required: false } }
+
+  # An encrypted copy of the whole database every hour, in deploy/backups. See docs/RECOVERY.md.
+  backup:
+    <<: *safe
+    image: postgres:17
+    entrypoint: [bash, /backup.sh]
+    environment: { EVERY: "${BACKUP_EVERY:-3600}" }
+    secrets: [database_url_owner, supabase_ca, backup_password]
+    volumes: ["./backup.sh:/backup.sh:ro", "${BACKUPS:-./backups}:/backups"]
+    tmpfs: [/tmp, /var/run/postgresql]
+    networks: [data, outside]
+    healthcheck: { test: [CMD-SHELL, "test -n \"$$(find /backups -name '*.dump.enc' -mmin -$$((EVERY / 60 + 15)))\""], interval: 60s, timeout: 5s, retries: 3, start_period: 120s }
+    depends_on: { migrate: { condition: service_completed_successfully } }
+
+  redis:
+    <<: *safe
+    image: redis:7-alpine
+    user: redis
+    command: [sh, -c, 'printf "requirepass %s\nsave \"\"\nappendonly no\nmaxmemory 256mb\nmaxmemory-policy volatile-lru\n" "$$(cat /run/secrets/redis_password)" | exec redis-server -']
+    secrets: [redis_password]
+    tmpfs: [/data]
+    networks: [data]
+    healthcheck: { test: [CMD-SHELL, 'redis-cli ping 2>&1 | grep -Eq "PONG|NOAUTH"'], interval: 5s, timeout: 3s, retries: 10 }
+
+  db:
+    profiles: [database]
+    image: postgres:17
+    restart: unless-stopped
+    security_opt: ["no-new-privileges:true"]
+    environment: { POSTGRES_USER: yantra_owner, POSTGRES_DB: yantra, POSTGRES_PASSWORD_FILE: /run/secrets/db_owner_password }
+    secrets: [db_owner_password]
+    # Every change is also written to the archive within a minute, so the database can go back to any chosen minute.
+    entrypoint: [bash, -c, 'mkdir -p /archive/wal && chown -R postgres /archive && exec docker-entrypoint.sh "$$@"', --]
+    command: [postgres, -c, archive_mode=on, -c, archive_timeout=60, -c, 'archive_command=test -f /archive/wal/%f || (cp %p /archive/wal/%f.part && mv /archive/wal/%f.part /archive/wal/%f)']
+    volumes: ["db:/var/lib/postgresql/data", "archive:/archive", "dbsocket:/var/run/postgresql"]
+    networks: [data]
+    healthcheck: { test: [CMD-SHELL, "pg_isready -h 127.0.0.1 -U yantra_owner -d yantra"], interval: 3s, timeout: 3s, retries: 20 }
+
+  # The daily starting points for going back to a chosen minute.
+  base:
+    <<: *safe
+    profiles: [database]
+    image: postgres:17
+    user: postgres
+    entrypoint: [bash, /base.sh]
+    volumes: ["./base.sh:/base.sh:ro", "archive:/archive", "dbsocket:/var/run/postgresql"]
+    tmpfs: [/tmp]
+    networks: [data]
+    depends_on: { db: { condition: service_healthy } }
+
+networks:
+  outside: {}
+  site: { internal: true }
+  data: { internal: true }   # the database and Redis live here, with no way in or out
+
+volumes: { caddy: {}, db: {}, archive: {}, dbsocket: {} }
+
+secrets:
+  database_url_owner: { file: secrets/database_url_owner }
+  database_url_api: { file: secrets/database_url_api }
+  db_owner_password: { file: secrets/db_owner_password }
+  redis_password: { file: secrets/redis_password }
+  redis_url: { file: secrets/redis_url }
+  google_client_id: { file: secrets/google_client_id }
+  google_client_secret: { file: secrets/google_client_secret }
+  smtp_url: { file: secrets/smtp_url }
+  backup_password: { file: secrets/backup_password }
+  default_admin_email: { file: secrets/default_admin_email }
+  supabase_ca: { file: secrets/supabase_ca }

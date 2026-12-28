@@ -1,0 +1,7 @@
+# A separate throwaway copy of the platform for the whole-event test. Used by tests/event.sh.
+services:
+  web: { image: yantra2027-web, ports: !override ["127.0.0.1:${EVENT_PORT:-3310}:80"] }
+  api: { environment: { SITE_URL: "http://localhost:${EVENT_PORT:-3310}" } }
+  inbox: { ports: !override ["127.0.0.1:${EVENT_INBOX:-3311}:8025"] }
+  backup: { profiles: [never] }
+  base: { profiles: [never] }

@@ -1,0 +1,69 @@
+{
+	admin off
+	servers {
+		max_header_size 32KB
+		# Cuts off connections that are kept open by sending almost nothing. A 15 MB upload has a minute.
+		timeouts {
+			read_header 10s
+			read_body 60s
+			idle 2m
+		}
+	}
+}
+{$SITE_ADDRESS} {
+	header {
+		Content-Security-Policy "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' data:; font-src 'self'; connect-src 'self'; media-src 'self'; frame-src https://docs.google.com https://drive.google.com; base-uri 'none'; form-action 'self'; frame-ancestors 'none'"
+		Strict-Transport-Security "max-age=31536000"
+		X-Content-Type-Options nosniff
+		X-Frame-Options DENY
+		Referrer-Policy no-referrer
+		Permissions-Policy "camera=(), microphone=(), geolocation=(), payment=(), usb=()"
+		Cross-Origin-Opener-Policy same-origin
+		Cross-Origin-Resource-Policy same-origin
+		-Server
+	}
+	# The live screen's connection is left alone, so each update is sent on at once.
+	@packed not path /api/live
+	encode @packed zstd gzip
+
+	handle /api/* {
+		@files path /api/admin/files
+		request_body @files {
+			max_size 16MB
+		}
+		@rest not path /api/admin/files
+		request_body @rest {
+			max_size 1MB
+		}
+		reverse_proxy {
+			# Every copy of the backend. The list is looked up again each second, so copies can come and go.
+			dynamic a api 8000 {
+				refresh 1s
+			}
+			lb_policy least_conn
+			# If a copy cannot be reached, the request goes to another one. A change is only sent again if it never
+			# reached the first copy, so nothing is done twice. Do not add fail_duration: a visitor's own broken
+			# request counts as a failure too, so anyone could make every copy look down.
+			lb_try_duration 5s
+			lb_try_interval 100ms
+			transport http {
+				dial_timeout 1s
+			}
+			# Always replaced, so a visitor cannot pretend to be someone else's address.
+			header_up X-Real-IP {remote_host}
+			header_down -Server
+		}
+	}
+	handle /assets/* {
+		root * /site
+		@there file
+		header @there Cache-Control "public, max-age=31536000, immutable"
+		file_server
+	}
+	handle {
+		root * /site
+		try_files {path} /index.html
+		header Cache-Control "no-cache"
+		file_server
+	}
+}

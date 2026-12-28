@@ -1,0 +1,4 @@
+# Add this to use Supabase in place of the local database. Fill it in with connect.sh first.
+secrets:
+  database_url_owner: { file: secrets/supabase_url_owner }
+  database_url_api: { file: secrets/supabase_url_api }

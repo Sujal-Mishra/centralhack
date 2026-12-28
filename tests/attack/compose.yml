@@ -1,0 +1,10 @@
+# A separate throwaway copy of the platform to attack. Used by tests/attack.sh.
+services:
+  web:
+    image: yantra2027-web
+    ports: !override ["127.0.0.1:3312:80"]
+    volumes: ["${LOAD_CADDYFILE}:/etc/caddy/Caddyfile:ro"]
+  api: { environment: { SITE_URL: "http://localhost:3312" } }
+  inbox: { ports: !override ["127.0.0.1:3313:8025"] }
+  backup: { profiles: [never] }
+  base: { profiles: [never] }

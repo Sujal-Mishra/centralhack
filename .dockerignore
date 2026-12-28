@@ -1,0 +1,8 @@
+**/node_modules
+**/dist
+deploy/secrets
+*.docx
+*.html
+!frontend/index.html
+.DS_Store
+deploy/backups

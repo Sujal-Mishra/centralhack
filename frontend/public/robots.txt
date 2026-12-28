@@ -1,0 +1,12 @@
+# The public pages read their words from /api/content, so search engines need that one address.
+User-agent: *
+Allow: /api/content
+Disallow: /api/
+Disallow: /admin
+Disallow: /dashboard
+Disallow: /my-team
+Disallow: /judge
+Disallow: /display
+Disallow: /register
+
+Sitemap: https://centralhack-black.vercel.app/sitemap.xml

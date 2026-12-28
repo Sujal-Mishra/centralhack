@@ -1,0 +1,22 @@
+# A separate throwaway copy of the platform for the load test. Used by tests/load.sh.
+services:
+  web:
+    image: yantra2027-web
+    ports: !reset []
+    volumes: ["${LOAD_CADDYFILE}:/etc/caddy/Caddyfile:ro"]
+    cpuset: "${SITE_CPUS:-}"
+  api: { cpuset: "${SITE_CPUS:-}", networks: !override [site, data] } # no way out, so no test ever reaches Google
+  db: { cpuset: "${SITE_CPUS:-}" }
+  redis: { cpuset: "${SITE_CPUS:-}" }
+  migrate: { cpuset: "${SITE_CPUS:-}" }
+  inbox: { ports: !reset [] }
+  backup: { profiles: [never] }
+  base: { profiles: [never] }
+  load:
+    image: golang:1.26
+    profiles: [load]
+    cpuset: "${LOAD_CPUS:-}"
+    working_dir: /src
+    volumes: [".:/deploy:ro", "../tests/load:/src:ro", "go:/go"]
+    networks: [site]
+volumes: { go: { name: yantra2027-go, external: true } }

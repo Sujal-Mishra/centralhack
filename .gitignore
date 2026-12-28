@@ -1,0 +1,8 @@
+node_modules/
+dist/
+deploy/secrets/
+deploy/.env
+.DS_Store
+~$*
+deploy/backups/
+*.docx
