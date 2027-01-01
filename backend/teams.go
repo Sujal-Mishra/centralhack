@@ -47,9 +47,7 @@ func (a *app) shown(w http.ResponseWriter, r *http.Request, p who, sql string, a
 	if err != nil {
 		return err
 	}
-	if a.limit.up() {
-		a.cache.Del(r.Context(), contentKey)
-	}
+	a.dropContentCache(r.Context())
 	a.announce(r.Context())
 	return raw(w, out)
 }
@@ -164,12 +162,22 @@ func (a *app) submit(w http.ResponseWriter, r *http.Request, p who) error {
 	if len(in.Links) > 10 {
 		return fail("bad_request")
 	}
+	var checked struct {
+		Links map[string]string `json:"links"`
+	}
+	out, err := a.one(r.Context(), p.ID, `select app.valid_submission($1, $2, $3)`, n, in.Description, in.Links)
+	if err != nil {
+		return err
+	}
+	if err := json.Unmarshal(out, &checked); err != nil {
+		return err
+	}
 	k, err := a.deckRules(r.Context(), p.ID, n)
 	if err != nil {
 		return err
 	}
 	held := false
-	for field, link := range in.Links {
+	for field, link := range checked.Links {
 		if k != nil && field == k.Field && link != "" {
 			held = true
 		} else if err := a.opens(r.Context(), link); err != nil {
@@ -183,7 +191,7 @@ func (a *app) submit(w http.ResponseWriter, r *http.Request, p who) error {
 		return reply(w, map[string]string{"status": "accepted"})
 	}
 	// Kept first, with the time it was sent, and accepted once it is found to match.
-	out, err := a.one(r.Context(), p.ID, `select app.hold_submission($1, $2, $3)`, n, in.Description, in.Links)
+	out, err = a.one(r.Context(), p.ID, `select app.hold_submission($1, $2, $3)`, n, in.Description, in.Links)
 	if err != nil {
 		return err
 	}

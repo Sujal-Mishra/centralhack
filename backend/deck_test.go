@@ -489,6 +489,80 @@ func TestMovedHeadings(t *testing.T) {
 	}
 }
 
+// Turning the check off accepts pending submissions and avoids round_published errors, while mismatched headings are refused.
+func TestSaveDeckCheckFixes(t *testing.T) {
+	openRegistration(t)
+	defer exec(t, `update app.rounds set opens_at = null, closes_at = null, template_id = null, deck_check = null, published_at = null, disqualify_late = false where n = 0`)
+	defer exec(t, `delete from app.waiting`)
+	defer exec(t, `delete from app.submissions`)
+	defer exec(t, `update app.statements set published = false where code = 'DF-1'`)
+	defer exec(t, `update app.tracks set published = false where name = 'DeckFixes'`)
+	defer exec(t, `update app.teams set deleted_at = now() where name = 'DECK FIXES'`)
+
+	chief, _ := login(t, "admin")
+	lead, _ := entrant2(t, "woman")
+	mate, _ := entrant2(t, "man")
+	want(t, call(chief, "POST", "/api/admin/content/tracks", `{"name":"DeckFixes","summary":"","published":true}`), 200, "")
+	track := value(t, `select id::text from app.tracks where name = 'DeckFixes'`)
+	want(t, call(chief, "POST", "/api/admin/content/statements", `{"track_id":"`+track+`","code":"DF-1","title":"DeckFixes","body":"x","published":true}`), 200, "")
+	want(t, call(lead, "POST", "/api/team", `{"name":"DECK FIXES","statement_id":"`+value(t, `select id::text from app.statements where code = 'DF-1'`)+`"}`), 200, "")
+	want(t, call(mate, "POST", "/api/team/join", `{"code":"`+at(get(t, lead, "/api/team"), "team", "code").(string)+`"}`), 200, "")
+
+	w := file(chief, "t.pptx", deckOf([2]string{"1. Problem", "Describe it"}, [2]string{"2. Solution", "Describe it"}))
+	want(t, w, 200, "")
+	var uploaded struct{ ID string }
+	json.Unmarshal(w.Body.Bytes(), &uploaded)
+
+	schedule(t, 0, "-1 hour", "1 hour")
+	exec(t, `update app.rounds set published_at = null where n = 0`)
+
+	// HIGH-02: rejecting headings that do not belong to the chosen template.
+	want(t, call(chief, "PUT", "/api/admin/rounds/0/check", text(J{"on": true, "template_id": uploaded.ID, "headings": []string{"3. Stale Slide"}})), 422, "bad_content")
+
+	// HIGH-01: missing round vs published round error codes.
+	want(t, call(chief, "PUT", "/api/admin/rounds/99/check", `{"on":false}`), 404, "not_found")
+	exec(t, `update app.rounds set published_at = now() where n = 0`)
+	want(t, call(chief, "PUT", "/api/admin/rounds/0/check", `{"on":false}`), 409, "already_published")
+	exec(t, `update app.rounds set published_at = null where n = 0`)
+
+	// HIGH-04: pending waiting rows are promoted when turning the check off (including over an existing submission) so publishing succeeds.
+	want(t, call(chief, "PUT", "/api/admin/rounds/0/check", text(J{"on": true, "template_id": uploaded.ID, "headings": []string{"1. Problem"}})), 200, "")
+	before := server.web
+	defer func() { server.web = before }()
+	goodDeck := deckOf([2]string{"1. Problem", "Real content here"}, [2]string{"2. Solution", "More content here"})
+	server.web = fakeWeb(func(r *http.Request) (*http.Response, error) {
+		if strings.Contains(r.URL.String(), "good-deck-1") {
+			return &http.Response{StatusCode: 200, Header: http.Header{}, Body: io.NopCloser(bytes.NewReader(goodDeck))}, nil
+		}
+		return nil, fmt.Errorf("down")
+	})
+
+	want(t, call(lead, "PUT", "/api/team/rounds/0", `{"description":"`+words(250)+`","links":{"ppt":"https://docs.google.com/presentation/d/good-deck-1/edit"}}`), 200, "")
+	want(t, call(lead, "PUT", "/api/team/rounds/0", `{"description":"`+words(250)+`","links":{"ppt":"https://docs.google.com/presentation/d/pending-deck-1/edit"}}`), 200, "")
+	team := `(select id from app.teams where name = 'DECK FIXES')`
+	if value(t, `select count(*)::text from app.waiting where team_id = `+team+` and problems is null`) != "1" {
+		t.Fatal("pending submission was not queued in waiting")
+	}
+	schedule(t, 0, "-2 hour", "-1 second")
+	want(t, call(chief, "POST", "/api/admin/rounds/0/publish", `{}`), 409, "decks_waiting")
+	want(t, call(chief, "PUT", "/api/admin/rounds/0/check", `{"on":false}`), 200, "")
+	select {
+	case <-server.hurry:
+	default:
+	}
+	if value(t, `select count(*)::text from app.waiting where team_id = `+team) != "0" {
+		t.Error("waiting row remained after disabling template check")
+	}
+	if value(t, `select deck from app.submissions where team_id = `+team) != "unread" {
+		t.Error("promoted submission was not marked unread")
+	}
+	if !strings.Contains(value(t, `select links->>'ppt' from app.submissions where team_id = `+team), "pending-deck-1") {
+		t.Error("promoted submission did not overwrite prior submission via on conflict")
+	}
+	want(t, call(chief, "POST", "/api/admin/rounds/0/publish", `{}`), 200, "")
+	exec(t, `update app.entries set state = 'active' where round_n = 0 and team_id = `+team)
+}
+
 // How many decks one server checks in a rush, when Google takes a second to answer. Run with RUSH=1.
 func TestDeckRush(t *testing.T) {
 	if os.Getenv("RUSH") == "" {

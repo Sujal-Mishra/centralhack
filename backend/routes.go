@@ -7,6 +7,7 @@ import (
 	"errors"
 	"io"
 	"log/slog"
+	"net"
 	"net/http"
 	"slices"
 	"strings"
@@ -165,7 +166,7 @@ func (a *app) guard(rt route) http.HandlerFunc {
 		h := rec.Header()
 		h.Set("Cache-Control", "no-store")
 		h.Set("X-Content-Type-Options", "nosniff")
-		if err := a.enter(rec, r, rt); err != nil {
+		if err := a.enter(rec, r, rt); err != nil && !rec.wrote {
 			sendError(rec, r, err)
 		}
 		// The route pattern, never the address: no emails, codes or search words reach the logs.
@@ -201,7 +202,7 @@ func (a *app) enter(w http.ResponseWriter, r *http.Request, rt route) error {
 	// A whole campus can share one address, so this limit only stops floods, and only visitors who are not signed in
 	// count towards it. People who are signed in are counted one by one below, so nobody else can use up their share.
 	if ip := clientIP(r); p.ID == "" && !a.limit.allow(ctx, "ip:"+ip, 6000, time.Minute) {
-		a.limit.mark("flood:"+ip, time.Minute)
+		a.limit.markShared(ctx, "flood:"+ip, time.Minute)
 		return fail("slow_down")
 	}
 	if !rt.access.public {
@@ -238,29 +239,60 @@ func (a *app) enter(w http.ResponseWriter, r *http.Request, rt route) error {
 	return rt.do(w, r, p)
 }
 
-// clientIP trusts X-Real-IP because only our own web server can reach this program, and it always sets it.
-func clientIP(r *http.Request) string { return r.Header.Get("X-Real-IP") }
+// clientIP trusts X-Real-IP because only our own web server can reach this program, and it always sets it,
+// falling back to RemoteAddr if a request arrives without the proxy header.
+func clientIP(r *http.Request) string {
+	if ip := strings.TrimSpace(r.Header.Get("X-Real-IP")); ip != "" {
+		if parsed := net.ParseIP(ip); parsed != nil {
+			return parsed.String()
+		}
+		if host, _, err := net.SplitHostPort(ip); err == nil && host != "" {
+			return host
+		}
+		return ip
+	}
+	if host, _, err := net.SplitHostPort(r.RemoteAddr); err == nil && host != "" {
+		return host
+	}
+	return r.RemoteAddr
+}
 
 type recorder struct {
 	http.ResponseWriter
 	status int
+	wrote  bool
 }
 
-func (r *recorder) WriteHeader(s int)           { r.status = s; r.ResponseWriter.WriteHeader(s) }
+func (r *recorder) WriteHeader(s int) {
+	if !r.wrote {
+		r.status = s
+		r.wrote = true
+	}
+	r.ResponseWriter.WriteHeader(s)
+}
+
+func (r *recorder) Write(b []byte) (int, error) {
+	r.wrote = true
+	return r.ResponseWriter.Write(b)
+}
+
 func (r *recorder) Unwrap() http.ResponseWriter { return r.ResponseWriter }
 
 func recoverer(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		rec := &recorder{ResponseWriter: w, status: 200}
 		defer func() {
 			if v := recover(); v != nil {
 				if v == http.ErrAbortHandler {
 					panic(v)
 				}
 				slog.Error("panic", "value", v)
-				sendError(w, r, errors.New("panic"))
+				if !rec.wrote {
+					sendError(rec, r, errors.New("panic"))
+				}
 			}
 		}()
-		next.ServeHTTP(w, r)
+		next.ServeHTTP(rec, r)
 	})
 }
 
@@ -307,6 +339,7 @@ var problems = map[string]problem{
 	"registration_closed": {409, "Registration is not open, so teams cannot be created or joined."},
 	"has_team":            {409, "You are already in a team."},
 	"pick_statement":      {422, "Choose a problem statement."},
+	"statement_full":      {409, "This problem statement already has as many teams as it can take. Choose another."},
 	"bad_team_name":       {422, "Use 3 to 40 capital letters, digits, spaces or & . - _ for the team name."},
 	"team_name_taken":     {409, "Another team already has this name."},
 	"bad_code":            {404, "No team has this code. Check it with your team lead."},
@@ -346,6 +379,7 @@ var problems = map[string]problem{
 	"not_on_panel":      {409, "This judge is not on the team's panel."},
 	"other_round_open":  {409, "Marks entry is open for another round. Close it first."},
 	"already_published": {409, "The results of this round have been published, so it cannot change."},
+	"round_published":   {409, "The results of this round have been published, so it cannot change."},
 	"close_marks_first": {409, "Close marks entry for this round first."},
 	"decks_waiting":     {409, "Some presentations are still waiting to be checked. See the Teams page. To accept them all as they are, turn the template check off."},
 	"round_not_last":    {409, "Only the latest round can be removed, and Round 0 always stays."},

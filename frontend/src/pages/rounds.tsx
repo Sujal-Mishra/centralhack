@@ -139,7 +139,7 @@ function Settings({ r }: { r: RoundInfo }) {
 /** Chooses which slides of the template every presentation must have. */
 function DeckCheck({ r }: { r: RoundInfo }) {
   const act = useAction(), own = !!r.template?.endsWith('.pptx'), q = useQuery({ queryKey: ['headings', r.template_id], queryFn: () => api<{ slides: number; headings: string[] }>(`/admin/files/${r.template_id}/headings`), enabled: own, staleTime: Infinity, retry: false })
-  const [chosen, choose] = useState<string[] | null>(r.deck_check?.slides.map((s) => s.name) ?? null), [most, setMost] = useState(r.deck_check?.most ?? 0), [accept, setAccept] = useState(!!r.deck_check?.accept), all = q.data?.headings ?? [], now = chosen ?? all
+  const [chosen, choose] = useState<string[] | null>(r.deck_check?.slides.map((s) => s.name) ?? null), [most, setMost] = useState(r.deck_check?.most ?? 0), [accept, setAccept] = useState(!!r.deck_check?.accept), all = q.data?.headings ?? [], now = q.data ? (chosen === null ? all : chosen.filter((h) => all.includes(h))) : (chosen ?? all)
   const save = (on: boolean) => act.run(async () => { await api(`/admin/rounds/${r.n}/check`, 'PUT', on ? { on, template_id: r.template_id, headings: now, most, accept } : { on }); await refresh() })
   return (
     <form data-form="deck" onSubmit={(e) => { e.preventDefault(); save(true) }}>
@@ -170,7 +170,7 @@ function Rubric({ r }: { r: RoundInfo }) {
       <p className="dim">Only judges and admins see these.{r.rubric_used && ' Marking has started, so they no longer change.'}</p>
       {list.map((c, i) => <div className="filters" key={c.key}>
         <label>Criterion<input required maxLength={100} disabled={fixed} value={c.name} onChange={(e) => change(i, { name: e.target.value })} /></label>
-        <label>Marks<input type="number" required min={1} max={100} disabled={fixed} value={c.max} onChange={(e) => change(i, { max: e.target.valueAsNumber })} /></label>
+        <label>Marks<input type="number" required min={1} max={100} disabled={fixed} value={c.max || ''} onChange={(e) => { const v = e.target.valueAsNumber; change(i, { max: Number.isNaN(v) ? 0 : v }) }} /></label>
         {!fixed && list.length > 1 && <Button quiet onClick={() => set(list.filter((_, j) => j !== i))} aria-label={`Remove ${c.name || 'criterion'}`}>Remove</Button>}
       </div>)}
       <p>Total {list.reduce((a, c) => a + (c.max || 0), 0)} marks</p>

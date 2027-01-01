@@ -95,7 +95,7 @@ function Editor({ d }: { d: Design }) {
     if (to) { e.preventDefault(); change(i, { x: clamp(to.x ?? f.x, 0, 100), y: clamp(to.y ?? f.y, 0, 100) }) }
   }
   const background = (file?: File) => file && act.run(async () => {
-    const pdf = file.type === 'application/pdf', b = pdf ? await firstPage(file) : file, id = await upload(b, pdf ? file.name.replace(/pdf$/i, 'jpg') : file.name)
+    const pdf = file.type === 'application/pdf' || /\.pdf$/i.test(file.name), b = pdf ? await firstPage(file) : file, id = await upload(b, pdf ? file.name.replace(/pdf$/i, 'jpg') : file.name)
     setBack(id); setSrc(await new Promise<string>((done) => { const r = new FileReader(); r.onload = () => done(r.result as string); r.readAsDataURL(b) }))
   })
   const save = () => act.run(async () => { await api(`/admin/certificates/${d.kind}`, 'PUT', { background_id: back, fields }); await refresh() })
@@ -118,7 +118,7 @@ function Editor({ d }: { d: Design }) {
             )
           })}
         </div>
-        <div className="filters"><label className="file">Background<span className="dim">A picture or a PDF, up to 15 MB</span><input type="file" accept="image/png,image/jpeg,application/pdf" disabled={act.busy} onChange={(e) => background(e.target.files?.[0])} /></label>
+        <div className="filters"><label className="file">Background<span className="dim">A picture or a PDF, up to 15 MB (about 4.5 MB on Vercel)</span><input type="file" accept="image/png,image/jpeg,application/pdf" disabled={act.busy} onClick={(e) => { e.currentTarget.value = '' }} onChange={(e) => background(e.target.files?.[0])} /></label>
           {back && <Button quiet onClick={() => { setBack(null); setSrc(`/api/admin/certificates/${d.kind}/background?own`); if (d.background_id) act.run(async () => { await api(`/admin/certificates/${d.kind}`, 'PUT', { background_id: null, fields }); await refresh() }) }}>Use the built-in design</Button>}</div>
       </div>
       <div className="panel">

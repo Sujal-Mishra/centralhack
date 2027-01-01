@@ -6,7 +6,7 @@ import { Admin, fresh } from './admin'
 import { Sheet } from './sheet'
 
 type Item = { id: string; published: boolean } & Record<string, unknown>
-type Field = { key: string; label: string; type?: 'area' | 'when' | 'track' | 'yes'; max?: number; need?: boolean; hint?: string }
+type Field = { key: string; label: string; type?: 'area' | 'when' | 'track' | 'yes' | 'number'; max?: number; need?: boolean; hint?: string }
 type Kind = 'tracks' | 'statements' | 'timeline' | 'faq'
 
 const PARTS: { kind: Kind; title: string; one: string; fields: Field[]; ordered?: boolean; note?: string }[] = [
@@ -14,7 +14,8 @@ const PARTS: { kind: Kind; title: string; one: string; fields: Field[]; ordered?
   { kind: 'statements', title: 'Problem statements', one: 'problem statement', ordered: true, note: 'Each one gets its code by itself from the letters of its track, such as AI-01. It keeps that code unless you move it to another track.', fields: [
     { key: 'track_id', label: 'Track', type: 'track', need: true },
     { key: 'title', label: 'Title', max: 160, need: true }, { key: 'body', label: 'Full statement', type: 'area', max: 6000, need: true },
-    { key: 'hardware', label: 'Requires hardware', type: 'yes', hint: 'With Yes, teams that qualify Round 0 can ask for the hardware they need.' }] },
+    { key: 'hardware', label: 'Requires hardware', type: 'yes', hint: 'With Yes, teams that qualify Round 0 can ask for the hardware they need.' },
+    { key: 'max_teams', label: 'Team cap (optional)', type: 'number', hint: 'Leave blank for no limit on how many teams can pick this statement.' }] },
   { kind: 'timeline', title: 'Timeline', note: 'Round deadlines are added by themselves; set those under Rounds.', one: 'date', fields: [{ key: 'title', label: 'What happens', max: 100, need: true }, { key: 'detail', label: 'Details', type: 'area', max: 400 }, { key: 'starts_at', label: 'Starts (IST)', type: 'when', need: true }, { key: 'ends_at', label: 'Ends (IST), if it has an end', type: 'when' }] },
   { kind: 'faq', title: 'Questions and answers', one: 'question', ordered: true, fields: [{ key: 'question', label: 'Question', max: 200, need: true }, { key: 'answer', label: 'Answer', type: 'area', max: 2000, need: true }] },
 ]
@@ -100,7 +101,7 @@ function Part({ part, all }: { part: (typeof PARTS)[number]; all: All }) {
       {list.length > 3 && <Find label={`Find a ${one}`} hint={kind === 'statements' ? 'Code, words or track' : 'Any word'} value={find} set={setFind} />}
       <ul className="rows items">{list.map((x, i) => has(find, ...['code', 'name', 'title', 'question', 'answer', 'body', 'detail'].map((k) => x[k] as string | undefined), kind === 'statements' ? track(x.track_id) : '') && <Row key={x.id} part={part} all={all} item={x}
         name={kind === 'statements' ? `${x.code} ${x.title}` : String(x.name ?? x.title ?? x.question)}
-        extra={kind === 'statements' ? track(x.track_id) + (x.hardware ? ', requires hardware' : '') : kind === 'timeline' ? when(String(x.starts_at)) : ''}
+        extra={kind === 'statements' ? track(x.track_id) + (x.hardware ? ', requires hardware' : '') + (x.max_teams ? `, max ${x.max_teams} teams` : '') : kind === 'timeline' ? when(String(x.starts_at)) : ''}
         up={ordered && i > 0 ? () => move(i, -1) : undefined} down={ordered && i < list.length - 1 ? () => move(i, 1) : undefined} busy={act.busy} />)}</ul>
       {kind === 'statements' && all.tracks.length === 0 ? <p className="dim">Add a track first, or send an Excel file.</p> :
         adding ? <ItemForm part={part} all={all} close={() => setAdding(false)} /> : <Button quiet onClick={() => setAdding(true)}>Add a {one}</Button>}
@@ -129,11 +130,11 @@ function Row({ part, all, item, name, extra, up, down, busy }: { part: (typeof P
 
 function ItemForm({ part, all, item, close }: { part: (typeof PARTS)[number]; all: All; item?: Item; close: () => void }) {
   const act = useAction()
-  const [v, set] = useState<Record<string, string>>(() => Object.fromEntries(part.fields.map((f) => [f.key, f.type === 'when' ? toField(item?.[f.key]) : f.type === 'yes' ? (item?.[f.key] ? 'yes' : 'no') : String(item?.[f.key] ?? (f.type === 'track' ? all.tracks[0].id : ''))])))
+  const [v, set] = useState<Record<string, string>>(() => Object.fromEntries(part.fields.map((f) => [f.key, f.type === 'when' ? toField(item?.[f.key]) : f.type === 'yes' ? (item?.[f.key] ? 'yes' : 'no') : f.type === 'number' ? (item?.[f.key] == null ? '' : String(item[f.key])) : String(item?.[f.key] ?? (f.type === 'track' ? all.tracks[0].id : ''))])))
   const [published, setPublished] = useState(item?.published ?? true)
   const save = async (e: FormEvent) => {
     e.preventDefault()
-    const body = { ...Object.fromEntries(part.fields.map((f) => [f.key, f.type === 'when' ? fromField(v[f.key]) : f.type === 'yes' ? v[f.key] === 'yes' : v[f.key]])), published }
+    const body = { ...Object.fromEntries(part.fields.map((f) => [f.key, f.type === 'when' ? fromField(v[f.key]) : f.type === 'yes' ? v[f.key] === 'yes' : f.type === 'number' ? (v[f.key].trim() === '' ? null : Number(v[f.key])) : v[f.key]])), published }
     if (await act.run(() => (item ? api(`/admin/content/${part.kind}/${item.id}`, 'PUT', body) : api(`/admin/content/${part.kind}`, 'POST', body)))) { fresh(); close() }
   }
   return (
@@ -142,6 +143,7 @@ function ItemForm({ part, all, item, close }: { part: (typeof PARTS)[number]; al
         const common = { value: v[f.key], required: f.need, name: f.key, onChange: (e: { target: { value: string } }) => set({ ...v, [f.key]: e.target.value }) }
         return <label key={f.key}>{f.label}{f.hint && <span className="dim">{f.hint}</span>}
           {f.type === 'area' ? <textarea rows={f.max! > 1000 ? 8 : 3} maxLength={f.max} {...common} /> : f.type === 'yes' ? <select {...common}><option value="no">No</option><option value="yes">Yes</option></select> : f.type === 'track' ? <select {...common}>{all.tracks.map((t) => <option key={t.id} value={t.id}>{t.name}</option>)}</select>
+            : f.type === 'number' ? <input type="number" min={1} max={10000} step={1} placeholder="No limit" {...common} />
             : <input type={f.type === 'when' ? 'datetime-local' : 'text'} maxLength={f.max} {...common} />}</label>
       })}
       <label className="tick"><input type="checkbox" checked={published} onChange={(e) => setPublished(e.target.checked)} />Show on the site</label>

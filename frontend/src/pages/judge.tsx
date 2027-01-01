@@ -8,14 +8,19 @@ type View = { round: string | null; n: number; panel: string | null; room: strin
 
 /** All of a judge's teams arrive at once, so going to the next one needs no loading. */
 export function Judge() {
-  const q = useGet<View>('/judge', 15_000), v = q.data, [at, setAt] = useState<string | null>(null), act = useAction(), flush = useRef(async () => {}), [find, setFind] = useState('')
+  const q = useGet<View>('/judge', 15_000), v = q.data, [at, setAt] = useState<string | null>(null), act = useAction(), flush = useRef(async () => {}), pending = useRef(new Map<string, Promise<void>>()), [find, setFind] = useState('')
+  const track = (id: string, p: Promise<void>) => {
+    const next = p.then(() => { if (pending.current.get(id) === next) pending.current.delete(id) })
+    next.catch(() => {})
+    pending.current.set(id, next)
+  }
   if (!v) return <Page title="Judging"><Ready q={q} /></Page>
   if (!v.round) return <Page title="Judging"><p>Marks entry is not open. Your teams appear here by themselves when it opens.</p></Page>
   if (!v.panel) return <Page title="Judging"><p>You are not on a panel for {v.round}. Ask an admin.</p></Page>
   const open = v.teams.filter((t) => !t.mine?.saved), loose = v.teams.filter((t) => !t.mine?.frozen).length, team = v.teams.find((t) => t.id === at) ?? open[0] ?? v.teams[0]
   const after = (id: string) => { const i = v.teams.findIndex((t) => t.id === id); return [...v.teams.slice(i + 1), ...v.teams.slice(0, i)].find((t) => !t.mine?.saved) }
   const found = v.teams.filter((t) => has(find, t.name, t.code, t.statement, ...(t.members ?? [])))
-  const freeze = () => act.run(async () => { await flush.current(); await api('/judge/freeze', 'PUT'); await queries.invalidateQueries({ queryKey: key }) })
+  const freeze = () => act.run(async () => { await flush.current(); await Promise.all(pending.current.values()); await api('/judge/freeze', 'PUT'); await queries.invalidateQueries({ queryKey: key }) })
   return (
     <Page title={`${v.round}, ${v.panel}`} wide>
       <p className="dim">{[v.track, v.room].filter(Boolean).join(', ')}. {v.teams.length - open.length} of {v.teams.length} teams saved.</p>
@@ -24,7 +29,7 @@ export function Judge() {
           <div className="finder"><Find label="Find a team" hint="Name or code" value={find} set={setFind} />
           {!found.length && <p className="dim">No team matches.</p>}
           <ol className="queue" aria-label="Your teams">{found.map((t) => <li key={t.id}><button type="button" className={t.id === team.id ? 'on' : ''} aria-current={t.id === team.id || undefined} onClick={() => setAt(t.id)}><strong>{t.name}</strong>{t.code && <span className="code">{t.code}</span>}<span>{t.mine?.frozen ? 'Frozen' : t.mine?.saved ? 'Saved' : t.mine ? 'Started' : 'To do'}</span></button></li>)}</ol></div>
-          <Sheet key={`${team.id} ${!!team.mine?.frozen}`} v={v} t={team} last={!after(team.id)} flush={flush} next={() => { const n = after(team.id); if (n) { setAt(n.id); setFind(''); scrollTo(0, 0) } }} />
+          <Sheet key={`${team.id} ${!!team.mine?.frozen}`} v={v} t={team} last={!after(team.id)} flush={flush} track={track} next={() => { const n = after(team.id); if (n) { setAt(n.id); setFind(''); scrollTo(0, 0) } }} />
         </div>}
       {v.teams.length > 0 && <section className="panel"><h2>Finish the round</h2>
         {!loose ? <Notice kind="good">All your marks for {v.round} are frozen.</Notice>
@@ -49,7 +54,7 @@ export function Marks({ criteria, marks, set, disabled }: { criteria: Criterion[
 export const asText = (m: Record<string, number> = {}) => Object.fromEntries(Object.entries(m).map(([k, x]) => [k, String(x)]))
 export const asNumbers = (m: Record<string, string>) => Object.fromEntries(Object.entries(m).filter(([, x]) => x !== '').map(([k, x]) => [k, Number(x)]))
 
-function Sheet({ v, t, last, flush, next }: { v: View; t: Row; last: boolean; flush: { current: () => Promise<void> }; next: () => void }) {
+function Sheet({ v, t, last, flush, track, next }: { v: View; t: Row; last: boolean; flush: { current: () => Promise<void> }; track: (id: string, p: Promise<void>) => void; next: () => void }) {
   const [marks, setMarks] = useState(asText(t.mine?.marks)), [comment, setComment] = useState(t.mine?.comment ?? ''), [saved, setSaved] = useState(''), act = useAction()
   const good = (c: Criterion) => { const x = marks[c.key] ?? '', n = Number(x); return x !== '' && n >= 0 && n <= c.max && (n * 2) % 1 === 0 }
   const full = v.criteria.every(good), fine = v.criteria.every((c) => !marks[c.key] || good(c)), frozen = !!t.mine?.frozen
@@ -63,13 +68,27 @@ function Sheet({ v, t, last, flush, next }: { v: View; t: Row; last: boolean; fl
     c.dirty = false
     const mine = { marks: asNumbers(c.marks), comment: c.comment, saved: !!t.mine?.saved && v.criteria.every((x) => c.marks[x.key]), frozen: false, admin_at: t.mine?.admin_at }
     keep(t.id, mine)
-    c.sending = c.sending.then(() => api('/judge/score', 'PUT', { team: t.id, marks: mine.marks, comment: mine.comment, save: false })).then(() => setSaved(mine.saved ? 'Changes saved' : 'Draft saved'), (e: Error) => { c.dirty = true; setSaved(`Not saved: ${e.message}`) })
+    const sending = c.sending
+      .then(() => api('/judge/score', 'PUT', { team: t.id, marks: mine.marks, comment: mine.comment, save: false }))
+      .then(
+        () => setSaved(mine.saved ? 'Changes saved' : 'Draft saved'),
+        (e: Error) => { c.dirty = true; setSaved(`Not saved: ${e.message}`); throw new Error(`The last change for ${t.name} is not saved yet. Check its marks and try again.`) },
+      )
+    c.sending = sending.catch(() => {})
+    track(t.id, sending)
   }
-  useEffect(() => { if (!now.current.dirty) return; const i = setTimeout(draft, 1000); return () => clearTimeout(i) }, [marks, comment])
+  const actions = useRef({ draft: () => {}, flush: async () => {} })
+  actions.current.draft = draft
+  actions.current.flush = async () => {
+    draft()
+    await now.current.sending
+    if (now.current.dirty) throw new Error(`The last change for ${t.name} is not saved yet. Check its marks and try again.`)
+  }
+  useEffect(() => { if (!now.current.dirty) return; const i = setTimeout(() => actions.current.draft(), 1000); return () => clearTimeout(i) }, [marks, comment])
   useEffect(() => {
-    // Before freezing, whatever was typed last has to be stored.
-    flush.current = async () => { draft(); await now.current.sending; if (now.current.dirty) throw new Error(`The last change for ${t.name} is not saved yet. Check its marks and try again.`) }
-    return () => { draft(); flush.current = async () => {} }
+    // Before freezing, whatever was typed last has to be stored. Keep a ref so rapid edits never hit a stale closure.
+    flush.current = () => actions.current.flush()
+    return () => { actions.current.draft(); flush.current = async () => {} }
   }, [])
   // An admin entered marks while this team was open here: show those, or the next save would put the old ones back.
   const seen = useRef(t.mine?.admin_at)
@@ -80,7 +99,9 @@ function Sheet({ v, t, last, flush, next }: { v: View; t: Row; last: boolean; fl
   }, [t.mine?.admin_at])
   const save = async () => {
     now.current.dirty = false
-    const ok = await act.run(async () => { await now.current.sending; await api('/judge/score', 'PUT', { team: t.id, marks: asNumbers(marks), comment, save: true }) })
+    const req = now.current.sending.then(() => api('/judge/score', 'PUT', { team: t.id, marks: asNumbers(marks), comment, save: true })).then(() => {})
+    track(t.id, req)
+    const ok = await act.run(() => req)
     if (!ok) { now.current.dirty = true; return }
     keep(t.id, { marks: asNumbers(marks), comment, saved: true, frozen: false, admin_at: t.mine?.admin_at }); setSaved('Saved'); next(); queries.invalidateQueries({ queryKey: key })
   }
