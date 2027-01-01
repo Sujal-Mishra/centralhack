@@ -170,7 +170,7 @@ function Rubric({ r }: { r: RoundInfo }) {
       <p className="dim">Only judges and admins see these.{r.rubric_used && ' Marking has started, so they no longer change.'}</p>
       {list.map((c, i) => <div className="filters" key={c.key}>
         <label>Criterion<input required maxLength={100} disabled={fixed} value={c.name} onChange={(e) => change(i, { name: e.target.value })} /></label>
-        <label>Marks<input type="number" required min={1} max={100} disabled={fixed} value={c.max} onChange={(e) => change(i, { max: e.target.valueAsNumber })} /></label>
+        <label>Marks<input type="number" required min={1} max={100} disabled={fixed} value={c.max || ''} onChange={(e) => { const v = e.target.valueAsNumber; change(i, { max: Number.isNaN(v) ? 0 : v }) }} /></label>
         {!fixed && list.length > 1 && <Button quiet onClick={() => set(list.filter((_, j) => j !== i))} aria-label={`Remove ${c.name || 'criterion'}`}>Remove</Button>}
       </div>)}
       <p>Total {list.reduce((a, c) => a + (c.max || 0), 0)} marks</p>

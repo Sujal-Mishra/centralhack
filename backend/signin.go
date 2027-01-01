@@ -78,7 +78,7 @@ func (a *app) session(r *http.Request) (who, error) {
 	// While an address floods the site, made-up sessions from it take turns, so they cannot keep the database busy.
 	// Sessions this copy has seen working do not wait.
 	seen := "seen:" + string(hash)
-	if a.limit.marked("flood:"+clientIP(r)) && !a.limit.marked(seen) {
+	if a.limit.markedShared(ctx, "flood:"+clientIP(r)) && !a.limit.marked(seen) {
 		select {
 		case a.doubtful <- struct{}{}:
 			defer func() { <-a.doubtful }()

@@ -37,6 +37,7 @@ type statement struct {
 	Body      string `json:"body" db:"body"`
 	Published bool   `json:"published" db:"published"`
 	Hardware  bool   `json:"hardware" db:"hardware"`
+	MaxTeams  *int   `json:"max_teams" db:"max_teams"`
 }
 
 type moment struct {
@@ -80,7 +81,7 @@ func (a *app) contentFor(ctx context.Context, user string) (c content, err error
 			return err
 		})
 		all(b.Queue(`select id::text, name, app.track_letters(name) as letters, summary, published from app.tracks order by position, name`), &c.Tracks, pgx.RowToStructByName[track])
-		all(b.Queue(`select id::text, track_id::text, code, title, body, published, hardware from app.statements order by position, code`), &c.Statements, pgx.RowToStructByName[statement])
+		all(b.Queue(`select id::text, track_id::text, code, title, body, published, hardware, max_teams from app.statements order by position, code`), &c.Statements, pgx.RowToStructByName[statement])
 		all(b.Queue(`select id::text, title, detail, starts_at, ends_at, published from app.timeline order by starts_at, title`), &c.Timeline, pgx.RowToStructByName[moment])
 		all(b.Queue(`select id::text, question, answer, published from app.faq order by position, question`), &c.FAQ, pgx.RowToStructByName[question])
 		all(b.Queue(`select n, name, opens_at, closes_at from app.rounds where opens_at is not null order by n`), &c.Rounds, pgx.RowToStructByName[roundDates])
@@ -91,6 +92,16 @@ func (a *app) contentFor(ctx context.Context, user string) (c content, err error
 
 const contentKey = "content"
 
+func (a *app) dropContentCache(ctx context.Context) {
+	a.contentGen.Add(1)
+	a.holding.Lock()
+	a.held, a.heldUntil = nil, time.Time{}
+	a.holding.Unlock()
+	if a.limit.up() {
+		a.cache.Del(ctx, contentKey)
+	}
+}
+
 // publicContent serves every visitor from Redis. One copy of the server asks the database at a time, so
 // thousands of people opening the site together cause one read, not thousands.
 func (a *app) publicContent(w http.ResponseWriter, r *http.Request, _ who) error {
@@ -100,6 +111,7 @@ func (a *app) publicContent(w http.ResponseWriter, r *http.Request, _ who) error
 		a.filling.Lock()
 		defer a.filling.Unlock()
 		if b, ok = a.cached(ctx); !ok {
+			gen := a.contentGen.Load()
 			c, err := a.contentFor(ctx, "")
 			if err != nil {
 				return err
@@ -110,11 +122,18 @@ func (a *app) publicContent(w http.ResponseWriter, r *http.Request, _ who) error
 			if b, err = json.Marshal(c); err != nil {
 				return err
 			}
-			a.holding.Lock()
-			a.held, a.heldUntil = b, time.Now().Add(2*time.Second)
-			a.holding.Unlock()
-			if a.limit.up() {
-				a.cache.Set(ctx, contentKey, b, 30*time.Second) // short, in case an edit lands during the read
+			if a.contentGen.Load() == gen {
+				a.holding.Lock()
+				if a.contentGen.Load() == gen {
+					a.held, a.heldUntil = b, time.Now().Add(2*time.Second)
+				}
+				a.holding.Unlock()
+				if a.limit.up() && a.contentGen.Load() == gen {
+					a.cache.Set(ctx, contentKey, b, 30*time.Second) // short, in case an edit lands during the read
+					if a.contentGen.Load() != gen {
+						a.cache.Del(ctx, contentKey)
+					}
+				}
 			}
 		}
 	}
@@ -157,9 +176,7 @@ func (a *app) change(w http.ResponseWriter, r *http.Request, p who, sql string, 
 	if err := a.as(r.Context(), p.ID, func(b *pgx.Batch) { b.Queue(sql, args...) }); err != nil {
 		return err
 	}
-	if a.limit.up() {
-		a.cache.Del(r.Context(), contentKey)
-	}
+	a.dropContentCache(r.Context())
 	return reply(w, map[string]bool{"ok": true})
 }
 

@@ -7,6 +7,7 @@ import (
 	"errors"
 	"io"
 	"log/slog"
+	"net"
 	"net/http"
 	"slices"
 	"strings"
@@ -201,7 +202,7 @@ func (a *app) enter(w http.ResponseWriter, r *http.Request, rt route) error {
 	// A whole campus can share one address, so this limit only stops floods, and only visitors who are not signed in
 	// count towards it. People who are signed in are counted one by one below, so nobody else can use up their share.
 	if ip := clientIP(r); p.ID == "" && !a.limit.allow(ctx, "ip:"+ip, 6000, time.Minute) {
-		a.limit.mark("flood:"+ip, time.Minute)
+		a.limit.markShared(ctx, "flood:"+ip, time.Minute)
 		return fail("slow_down")
 	}
 	if !rt.access.public {
@@ -238,8 +239,23 @@ func (a *app) enter(w http.ResponseWriter, r *http.Request, rt route) error {
 	return rt.do(w, r, p)
 }
 
-// clientIP trusts X-Real-IP because only our own web server can reach this program, and it always sets it.
-func clientIP(r *http.Request) string { return r.Header.Get("X-Real-IP") }
+// clientIP trusts X-Real-IP because only our own web server can reach this program, and it always sets it,
+// falling back to RemoteAddr if a request arrives without the proxy header.
+func clientIP(r *http.Request) string {
+	if ip := strings.TrimSpace(r.Header.Get("X-Real-IP")); ip != "" {
+		if parsed := net.ParseIP(ip); parsed != nil {
+			return parsed.String()
+		}
+		if host, _, err := net.SplitHostPort(ip); err == nil && host != "" {
+			return host
+		}
+		return ip
+	}
+	if host, _, err := net.SplitHostPort(r.RemoteAddr); err == nil && host != "" {
+		return host
+	}
+	return r.RemoteAddr
+}
 
 type recorder struct {
 	http.ResponseWriter
@@ -307,6 +323,7 @@ var problems = map[string]problem{
 	"registration_closed": {409, "Registration is not open, so teams cannot be created or joined."},
 	"has_team":            {409, "You are already in a team."},
 	"pick_statement":      {422, "Choose a problem statement."},
+	"statement_full":      {409, "This problem statement already has as many teams as it can take. Choose another."},
 	"bad_team_name":       {422, "Use 3 to 40 capital letters, digits, spaces or & . - _ for the team name."},
 	"team_name_taken":     {409, "Another team already has this name."},
 	"bad_code":            {404, "No team has this code. Check it with your team lead."},

@@ -9,6 +9,7 @@ import (
 	"os"
 	"os/signal"
 	"sync"
+	"sync/atomic"
 	"syscall"
 	"time"
 
@@ -117,10 +118,11 @@ type app struct {
 	doubtful chan struct{}     // and for each unknown session being looked up during a flood
 	heavy    chan struct{}     // a place for each big job that may run at once
 
-	filling   sync.Mutex // one database read for the public pages at a time
-	holding   sync.Mutex // guards the two below
-	held      []byte
-	heldUntil time.Time
+	filling    sync.Mutex // one database read for the public pages at a time
+	holding    sync.Mutex // guards the two below
+	held       []byte
+	heldUntil  time.Time
+	contentGen atomic.Uint64
 }
 
 func newApp(cfg config, db *pgxpool.Pool, cache *redis.Client) *app {

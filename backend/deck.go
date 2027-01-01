@@ -572,11 +572,15 @@ func (a *app) tryDeck(w http.ResponseWriter, r *http.Request, p who) error {
 	if err := read(r, &in); err != nil {
 		return err
 	}
-	k, err := a.deckRules(r.Context(), p.ID, n)
+	out, err := a.one(r.Context(), p.ID, `select app.check_deck_ready($1)`, n)
 	if err != nil {
 		return err
 	}
-	if k == nil {
+	var k *deckRules
+	if err := json.Unmarshal(out, &k); err != nil {
+		return err
+	}
+	if k == nil || k.Field == "" {
 		return fail("not_found")
 	}
 	if a.full(in.Link) { // the link at least can be checked now

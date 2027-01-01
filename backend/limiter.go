@@ -23,7 +23,7 @@ type limiter struct {
 
 // up says whether Redis is worth asking right now.
 func (l *limiter) up() bool {
-	return !l.off && time.Now().UnixMilli() >= l.retry.Load()
+	return l.cache != nil && !l.off && time.Now().UnixMilli() >= l.retry.Load()
 }
 
 type counted struct {
@@ -31,7 +31,9 @@ type counted struct {
 	until time.Time
 }
 
-func newLimiter(c *redis.Client) *limiter { return &limiter{cache: c, local: map[string]counted{}} }
+func newLimiter(c *redis.Client) *limiter {
+	return &limiter{cache: c, off: c == nil, local: map[string]counted{}}
+}
 
 // mark and marked keep short notes in this copy's own memory.
 func (l *limiter) mark(key string, life time.Duration) {
@@ -45,6 +47,41 @@ func (l *limiter) marked(key string) bool {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	return time.Now().Before(l.local[key].until)
+}
+
+func (l *limiter) markShared(ctx context.Context, key string, life time.Duration) {
+	l.mark(key, life)
+	if !l.up() {
+		return
+	}
+	short, cancel := context.WithTimeout(ctx, 250*time.Millisecond)
+	defer cancel()
+	if err := l.cache.Set(short, "limit:"+key, "1", life).Err(); err != nil && ctx.Err() == nil {
+		l.retry.Store(time.Now().Add(2 * time.Second).UnixMilli())
+	}
+}
+
+func (l *limiter) markedShared(ctx context.Context, key string) bool {
+	if l.marked(key) {
+		return true
+	}
+	if !l.up() {
+		return false
+	}
+	short, cancel := context.WithTimeout(ctx, 250*time.Millisecond)
+	defer cancel()
+	n, err := l.cache.Exists(short, "limit:"+key).Result()
+	if err != nil {
+		if ctx.Err() == nil {
+			l.retry.Store(time.Now().Add(2 * time.Second).UnixMilli())
+		}
+		return false
+	}
+	if n > 0 {
+		l.mark(key, 5*time.Second)
+		return true
+	}
+	return false
 }
 
 // sweep forgets what has run out, at most once a minute. The caller holds the lock.
