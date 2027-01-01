@@ -203,9 +203,9 @@ function TryDeck({ n, link, start }: { n: number; link: string; start: string })
 }
 
 function Send({ r, team, done, cancel }: { r: TeamRound; team: Team; done: () => void; cancel: boolean }) {
-  const act = useAction(), [text, setText] = useState((r.waiting ?? r.submission)?.description ?? ''), [links, setLinks] = useState<Record<string, string>>((r.waiting ?? r.submission)?.links ?? {})
+  const act = useAction(), was = r.waiting ?? r.submission, [text, setText] = useState(was?.description ?? ''), [links, setLinks] = useState<Record<string, string>>(was?.links ?? {})
   const words = count(text), first = r.n === 0, wrong = first && (words < 100 || words > 300)
-  const dirty = text !== ((r.waiting ?? r.submission)?.description ?? '')
+  const dirty = text !== (was?.description ?? '') || r.fields.some((f) => (links[f.key] ?? '') !== (was?.links[f.key] ?? ''))
   useEffect(() => {
     if (!dirty) return
     const stay = (e: BeforeUnloadEvent) => e.preventDefault()

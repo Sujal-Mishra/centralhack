@@ -9,5 +9,5 @@ while :; do
     # Changes older than the oldest starting point are no longer needed.
     oldest=$(ls -d /archive/base-*[0-9] | sort | head -1); find /archive/wal -type f ! -newermt "$(date -u -r "$oldest" '+%F %T') - 1 hour" -delete
     sleep 86400
-  else rm -rf "$to.part"; echo "FAILED: no starting point was saved"; sleep 120; fi
+  else [ -s /tmp/why ] && cat /tmp/why >&2; rm -rf "$to.part"; echo "FAILED: no starting point was saved"; sleep 120; fi
 done

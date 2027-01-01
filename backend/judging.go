@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"log/slog"
 	"net/http"
 	"sync"
 	"time"
@@ -265,17 +266,28 @@ func (a *app) announce(ctx context.Context) {
 }
 
 func (a *app) listen(ctx context.Context) {
-	sub := a.cache.Subscribe(ctx, liveChannel)
-	defer sub.Close()
 	for {
+		sub := a.cache.Subscribe(ctx, liveChannel)
+		ch := sub.Channel()
+		for open := true; open; {
+			select {
+			case <-ctx.Done():
+				sub.Close()
+				return
+			case _, ok := <-ch:
+				if !ok {
+					open = false
+					break
+				}
+				a.hub.wake()
+			}
+		}
+		sub.Close()
+		slog.Warn("live pubsub closed; re-subscribing")
 		select {
 		case <-ctx.Done():
 			return
-		case _, ok := <-sub.Channel():
-			if !ok {
-				return
-			}
-			a.hub.wake()
+		case <-time.After(time.Second):
 		}
 	}
 }

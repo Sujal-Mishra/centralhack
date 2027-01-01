@@ -166,7 +166,7 @@ func (a *app) guard(rt route) http.HandlerFunc {
 		h := rec.Header()
 		h.Set("Cache-Control", "no-store")
 		h.Set("X-Content-Type-Options", "nosniff")
-		if err := a.enter(rec, r, rt); err != nil {
+		if err := a.enter(rec, r, rt); err != nil && !rec.wrote {
 			sendError(rec, r, err)
 		}
 		// The route pattern, never the address: no emails, codes or search words reach the logs.
@@ -260,23 +260,39 @@ func clientIP(r *http.Request) string {
 type recorder struct {
 	http.ResponseWriter
 	status int
+	wrote  bool
 }
 
-func (r *recorder) WriteHeader(s int)           { r.status = s; r.ResponseWriter.WriteHeader(s) }
+func (r *recorder) WriteHeader(s int) {
+	if !r.wrote {
+		r.status = s
+		r.wrote = true
+	}
+	r.ResponseWriter.WriteHeader(s)
+}
+
+func (r *recorder) Write(b []byte) (int, error) {
+	r.wrote = true
+	return r.ResponseWriter.Write(b)
+}
+
 func (r *recorder) Unwrap() http.ResponseWriter { return r.ResponseWriter }
 
 func recoverer(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		rec := &recorder{ResponseWriter: w, status: 200}
 		defer func() {
 			if v := recover(); v != nil {
 				if v == http.ErrAbortHandler {
 					panic(v)
 				}
 				slog.Error("panic", "value", v)
-				sendError(w, r, errors.New("panic"))
+				if !rec.wrote {
+					sendError(rec, r, errors.New("panic"))
+				}
 			}
 		}()
-		next.ServeHTTP(w, r)
+		next.ServeHTTP(rec, r)
 	})
 }
 

@@ -1,4 +1,4 @@
-import { useState, type DragEvent, type FormEvent } from 'react'
+import { useRef, useState, type DragEvent, type FormEvent } from 'react'
 import { api, queries, refresh, useAction, useContent, useGet } from '../api'
 import { Link } from 'react-router'
 import { Button, Find, has, Notice, Ready, RESULT, Sure } from '../ui'
@@ -38,20 +38,32 @@ const TABS = ['Panels', 'All teams'] as const
 function Round({ r }: { r: RoundInfo }) {
   const n = r.n, [tab, go] = useState<(typeof TABS)[number]>('Panels'), done = !!r.published_at
   const path = `/admin/rounds/${n}/panels`, q = useGet<Board>(path, 5_000), act = useAction(), [adding, setAdding] = useState(false), [note, setNote] = useState(''), [find, setFind] = useState('')
-  const [held, hold] = useState<Chip | null>(null), [over, setOver] = useState(''), b = q.data
+  const [held, hold] = useState<Chip | null>(null), [over, setOver] = useState(''), [moveError, setMoveError] = useState(''), moving = useRef({ chain: Promise.resolve(), pending: 0 }), b = q.data
   if (!b) return <Ready q={q} />
 
   const barred = (t: Chip) => b.submitted_only && !t.sent, apart = (t: Chip) => b.no_panel && t.wrong, ready = b.unplaced.filter((t) => !barred(t) && !apart(t)).length, loose = [...b.unplaced].sort((x, y) => ORDER.indexOf(standsOf(x)) - ORDER.indexOf(standsOf(y)))
-  // The board changes at once; if the server refuses, it is read again and shows the truth.
-  const move = async (team: Chip, panel: string | null, before: string | null) => {
+  // The board changes at once and serializes moves; if the server refuses, it refreshes and shows the truth.
+  const move = (team: Chip, panel: string | null, before: string | null) => {
     if (before === team.id) return
+    setMoveError('')
     queries.setQueryData<Board>(['get', path], (x) => {
       if (!x) return x
       const put = (list: Chip[]) => { const rest = list.filter((t) => t.id !== team.id), i = before ? rest.findIndex((t) => t.id === before) : rest.length; return [...rest.slice(0, i), team, ...rest.slice(i)] }, drop = (list: Chip[]) => list.filter((t) => t.id !== team.id)
       return { ...x, unplaced: panel ? drop(x.unplaced) : put(x.unplaced), panels: x.panels.map((p) => ({ ...p, teams: p.id === panel ? put(p.teams) : drop(p.teams) })) }
     })
-    await act.run(() => api(`/admin/rounds/${n}/move`, 'PUT', { team: team.id, panel, before }))
-    refresh()
+    moving.current.pending++
+    moving.current.chain = moving.current.chain.then(async () => {
+      let failed = false
+      try {
+        await api(`/admin/rounds/${n}/move`, 'PUT', { team: team.id, panel, before })
+      } catch (e) {
+        failed = true
+        setMoveError((e as Error).message)
+      } finally {
+        moving.current.pending--
+        if (moving.current.pending === 0 || failed) await refresh()
+      }
+    })
   }
   const target = (panel: string | null, before: string | null) => ({
     onDragOver: (e: DragEvent) => { if (held) { e.preventDefault(); e.stopPropagation(); setOver(before ?? panel ?? 'none') } },
@@ -84,7 +96,7 @@ function Round({ r }: { r: RoundInfo }) {
     {b.submitted_only && !done && <p className="dim">Only teams that have submitted can go to a panel. {b.auto ? 'A team that submits now joins the panel in its track with the fewest teams by itself. You can still drag it to another.' : 'After you share out, teams that submit later join a panel by themselves.'}</p>}
     {b.no_panel && !done && <p className="dim">Teams that do not match the template stay in the first list, and join a panel once they send one that matches. You can still drag one to a panel. Teams that already have marks keep their panel.</p>}
     {adding && <div className="panel"><Form b={b} n={n} close={() => setAdding(false)} /></div>}
-    {act.error && <Notice kind="error">{act.error}</Notice>}
+    {(moveError || act.error) && <Notice kind="error">{moveError || act.error}</Notice>}
     {note && <Notice kind="good">{note}</Notice>}
     <Find label="Find on the panels" hint="Team, team code, panel, room or judge" value={find} set={setFind} />
     {find.trim() && !loose.some(hit) && !shown.length && <p className="dim">Nothing matches.</p>}

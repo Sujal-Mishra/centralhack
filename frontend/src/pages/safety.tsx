@@ -54,12 +54,15 @@ function Reset({ email, ready }: { email: string; ready: boolean }) {
   </>
 }
 
+type LogCheck = { ok: boolean; entries: number; broken_at: number | null }
+type RecordsCheck = { scores: number; problems: string[] }
+
 function Records() {
-  const act = useAction(), [r, set] = useState<{ log: { ok: boolean; entries: number; broken_at: number | null }; records: { scores: number; problems: string[] } } | null>(null)
+  const act = useAction(), [r, set] = useState<{ log: LogCheck; records: RecordsCheck } | null>(null)
   return (
     <section className="panel"><h2>Check for tampering</h2>
       <p>Compares every frozen mark, qualified team and winner with the sealed activity log. A change made directly in the database shows up here.</p>
-      <Button busy={act.busy} onClick={() => act.run(async () => { const [log, records] = await Promise.all([api<never>('/admin/log/check'), api<never>('/admin/records/check')]); set({ log, records }) })}>Check now</Button>
+      <Button busy={act.busy} onClick={() => act.run(async () => { const [log, records] = await Promise.all([api<LogCheck>('/admin/log/check'), api<RecordsCheck>('/admin/records/check')]); set({ log, records }) })}>Check now</Button>
       {act.error && <Notice kind="error">{act.error}</Notice>}
       {r && (r.log.ok && !r.records.problems.length ? <Notice kind="good">Everything matches: {r.records.scores} frozen marks and {r.log.entries} log entries.</Notice>
         : <Notice kind="error">{!r.log.ok && `The log was altered at entry ${r.log.broken_at}. `}{r.records.problems.length > 0 && `Changed outside the site: ${r.records.problems.join(', ')}.`}</Notice>)}

@@ -1,6 +1,6 @@
 // Drives Google Chrome for the browser tests.
 import { spawn } from 'node:child_process'
-import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
@@ -10,10 +10,29 @@ export const sleep = (ms) => new Promise((r) => setTimeout(r, ms))
 export const result = { bad: 0 }
 export const check = (what, ok, extra = '') => { console.log(ok ? 'ok   ' : 'FAIL ', what, ok ? '' : extra); if (!ok) result.bad++ }
 
+function chromeBin() {
+  if (process.env.CHROME_BIN) return process.env.CHROME_BIN
+  const fixed = [
+    '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome',
+    '/usr/bin/google-chrome',
+    '/usr/bin/chromium',
+    '/usr/bin/chromium-browser',
+    'C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe',
+    'C:\\Program Files (x86)\\Google\\Chrome\\Application\\chrome.exe',
+  ]
+  for (const p of fixed) if (existsSync(p)) return p
+  const sep = process.platform === 'win32' ? ';' : ':'
+  const names = process.platform === 'win32' ? ['chrome.exe'] : ['google-chrome', 'chromium', 'chromium-browser', 'chrome']
+  for (const dir of (process.env.PATH ?? '').split(sep)) {
+    for (const n of names) { const p = join(dir, n); if (dir && existsSync(p)) return p }
+  }
+  throw new Error('Chrome/Chromium binary not found; set CHROME_BIN')
+}
+
 export async function browser(name, width, height, mobile) {
   // Chrome picks a free port itself and writes it down, so tests running side by side never share a browser.
   const home = mkdtempSync(join(tmpdir(), 'ychr-'))
-  const chrome = spawn('/Applications/Google Chrome.app/Contents/MacOS/Google Chrome', ['--headless=new', '--remote-debugging-port=0', `--user-data-dir=${home}`, '--no-first-run', '--autoplay-policy=document-user-activation-required', '--enable-gpu', '--use-angle=metal', 'about:blank'], { stdio: 'ignore' })
+  const chrome = spawn(chromeBin(), ['--headless=new', '--remote-debugging-port=0', `--user-data-dir=${home}`, '--no-first-run', '--autoplay-policy=document-user-activation-required', '--enable-gpu', ...(process.platform === 'darwin' ? ['--use-angle=metal'] : []), 'about:blank'], { stdio: 'ignore' })
   let list; for (let i = 0; i < 60 && !list; i++) { try { list = await (await fetch(`http://127.0.0.1:${readFileSync(join(home, 'DevToolsActivePort'), 'utf8').split('\n')[0]}/json`)).json() } catch { await sleep(200) } }
   const ws = new WebSocket(list.find((x) => x.type === 'page').webSocketDebuggerUrl); await new Promise((r) => { ws.onopen = r })
   let n = 0; const wait = {}, errors = []

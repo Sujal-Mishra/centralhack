@@ -102,7 +102,7 @@ CODE/
 ### Judging
 - **F21** Several panels per track, several judges per panel. All judges in a panel mark the same teams.
 - **F22** Even automatic distribution of teams, then drag and drop to correct it. A keyboard alternative is included.
-- **F23** Judges see only their teams for the current round: description, links and previous comments. Comments are optional.
+- **F23** Judges see only their panel's teams and their own marks/comments for the current round (no team submissions or comments from earlier rounds). Comments are optional.
 - **F24** Freeze when all marks are entered. Frozen marks can't be edited by anyone.
 - **F25** Correction needs the password set by the admin. The old mark is kept beside the new one, with who and when.
 - **F26** That password can be reset with an emailed code. The recovery email is set once and can't be changed.

@@ -17,7 +17,7 @@ once() {
   PGCONNECT_TIMEOUT=20 pg_dump "$url" --format=custom --schema=app --schema=migrations 2>/tmp/why \
     | openssl enc -aes-256-cbc -pbkdf2 -iter 200000 -salt -pass file:/run/secrets/backup_password -out "$out.part" \
     && openssl enc -d -aes-256-cbc -pbkdf2 -iter 200000 -pass file:/run/secrets/backup_password -in "$out.part" 2>/dev/null | { pg_restore --list 2>/dev/null; cat >/dev/null; } | grep 'TABLE DATA app users' >/dev/null \
-    && mv "$out.part" "$out" && echo "saved $(basename "$out")" || { rm -f "$out.part"; echo "FAILED: the database was not copied"; return 1; }
+    && mv "$out.part" "$out" && echo "saved $(basename "$out")" || { [ -s /tmp/why ] && cat /tmp/why >&2; rm -f "$out.part"; echo "FAILED: the database was not copied"; return 1; }
   find /backups -name 'yantra-*.dump.enc' -mtime +60 -delete
   # Older than two days: keep only the last of each day.
   local day last=""
