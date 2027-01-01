@@ -1,6 +1,6 @@
 -- Distinguish missing vs published rounds cleanly, and promote waiting decks when the template check is turned off.
 create or replace function app.save_deck_check(p_round int, p jsonb) returns jsonb language plpgsql security definer set search_path = '' as $$
-declare r app.rounds; was jsonb; w record;
+declare r app.rounds; was jsonb; v_waiting record;
 begin
   perform app.require_admin();
   select * into r from app.rounds where n = p_round for update;
@@ -11,7 +11,7 @@ begin
   if p is not null and was ? 'no_panel' then p := p || jsonb_build_object('no_panel', was->'no_panel'); end if;
   update app.rounds set deck_check = p where n = p_round;
   if p is null then
-    for w in
+    for v_waiting in
       select x.team_id, x.description, x.links, x.by_id, x.at
       from app.waiting x
       join app.teams t on t.id = x.team_id
@@ -20,7 +20,7 @@ begin
       for update of t, x
     loop
       insert into app.submissions (team_id, round_n, description, links, by_id, at, deck, problems)
-        values (w.team_id, p_round, w.description, w.links, w.by_id, w.at, 'unread', null)
+        values (v_waiting.team_id, p_round, v_waiting.description, v_waiting.links, v_waiting.by_id, v_waiting.at, 'unread', null)
         on conflict (round_n, team_id) do update set
           description = excluded.description,
           links = excluded.links,
@@ -28,9 +28,9 @@ begin
           at = excluded.at,
           deck = excluded.deck,
           problems = excluded.problems;
-      delete from app.waiting where round_n = p_round and team_id = w.team_id;
+      delete from app.waiting where round_n = p_round and team_id = v_waiting.team_id;
       if p_round = 0 then
-        update app.teams set locked_at = coalesce(locked_at, now()) where id = w.team_id;
+        update app.teams set locked_at = coalesce(locked_at, now()) where id = v_waiting.team_id;
       end if;
     end loop;
   end if;

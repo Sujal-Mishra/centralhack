@@ -191,7 +191,7 @@ func (a *app) submit(w http.ResponseWriter, r *http.Request, p who) error {
 		return reply(w, map[string]string{"status": "accepted"})
 	}
 	// Kept first, with the time it was sent, and accepted once it is found to match.
-	out, err := a.one(r.Context(), p.ID, `select app.hold_submission($1, $2, $3)`, n, in.Description, in.Links)
+	out, err = a.one(r.Context(), p.ID, `select app.hold_submission($1, $2, $3)`, n, in.Description, in.Links)
 	if err != nil {
 		return err
 	}
