@@ -346,6 +346,7 @@ var problems = map[string]problem{
 	"not_on_panel":      {409, "This judge is not on the team's panel."},
 	"other_round_open":  {409, "Marks entry is open for another round. Close it first."},
 	"already_published": {409, "The results of this round have been published, so it cannot change."},
+	"round_published":   {409, "The results of this round have been published, so it cannot change."},
 	"close_marks_first": {409, "Close marks entry for this round first."},
 	"decks_waiting":     {409, "Some presentations are still waiting to be checked. See the Teams page. To accept them all as they are, turn the template check off."},
 	"round_not_last":    {409, "Only the latest round can be removed, and Round 0 always stays."},

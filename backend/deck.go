@@ -470,6 +470,13 @@ func (a *app) finish(ctx context.Context, h heldDeck, deck *string, why []string
 // full says whether every place for reading a presentation is taken, so that another would only wait.
 func (a *app) full(link string) bool { return deckAddress(link) != "" && len(a.decks) == cap(a.decks) }
 
+func (a *app) wakeWaiting() {
+	select {
+	case a.hurry <- struct{}{}:
+	default: // it has been told already
+	}
+}
+
 // queue is for a submission sent while the check is full. Its link is opened at once, and refused if a stranger cannot
 // open it. Then it waits its turn for the template check, and the team does not have to.
 func (a *app) queue(ctx context.Context, h heldDeck) (status string, err error) {
@@ -483,10 +490,7 @@ func (a *app) queue(ctx context.Context, h heldDeck) (status string, err error) 
 	if err != nil {
 		return "", err
 	}
-	select {
-	case a.hurry <- struct{}{}:
-	default: // it has been told already
-	}
+	a.wakeWaiting()
 	return "waiting", nil
 }
 
@@ -634,11 +638,18 @@ func (a *app) saveDeckCheck(w http.ResponseWriter, r *http.Request, p who) error
 		return err
 	}
 	if !in.On {
-		return a.ask(w, r, p, `select app.save_deck_check($1, null)`, n)
+		if err := a.ask(w, r, p, `select app.save_deck_check($1, null)`, n); err != nil {
+			return err
+		}
+		a.wakeWaiting()
+		return nil
 	}
 	deck, err := a.templateDeck(r.Context(), p.ID, in.Template)
 	if err != nil {
 		return err
+	}
+	if len(in.Headings) == 0 {
+		return fail("bad_content")
 	}
 	k := deckRules{Most: in.Most, Accept: in.Accept}
 	for _, h := range in.Headings {
@@ -647,12 +658,17 @@ func (a *app) saveDeckCheck(w http.ResponseWriter, r *http.Request, p who) error
 			return fail("bad_content")
 		}
 		s := deckSlide{Name: h}
+		matched := false
 		for _, t := range deck {
 			// A slide that is nothing but its heading has no blank text to compare with.
 			if heading(t.title) == heading(h) {
 				s.Blank = plain(t.all)
+				matched = true
 				break
 			}
+		}
+		if !matched {
+			return fail("bad_content")
 		}
 		k.Slides = append(k.Slides, s)
 	}
